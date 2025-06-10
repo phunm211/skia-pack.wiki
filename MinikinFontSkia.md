@@ -89,3 +89,40 @@ minikin::MinikinFont::FontMetrics MinikinFontSkia::GetFontMetrics() const {
     return result;
 }
 ```
+
+```cpp
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <cstdio>
+
+// Trả về con trỏ bộ nhớ chứa nội dung font và kích thước font (outSize)
+// Caller phải gọi munmap sau khi dùng xong
+const void* LoadFontFromFile(const char* path, size_t* outSize, void** mappedPtr) {
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        perror("open");
+        return nullptr;
+    }
+
+    off_t length = lseek(fd, 0, SEEK_END);
+    if (length == -1) {
+        perror("lseek");
+        close(fd);
+        return nullptr;
+    }
+
+    lseek(fd, 0, SEEK_SET);
+    void* buffer = mmap(nullptr, length, PROT_READ, MAP_PRIVATE, fd, 0);
+    close(fd);
+
+    if (buffer == MAP_FAILED) {
+        perror("mmap");
+        return nullptr;
+    }
+
+    *outSize = static_cast<size_t>(length);
+    *mappedPtr = buffer;
+    return buffer;
+}
+```
