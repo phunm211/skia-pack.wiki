@@ -1,97 +1,63 @@
 ```cpp
-include <jni.h>
-#include <android/native_window_jni.h>
-#include <android/native_window.h>
 #include <EGL/egl.h>
-#include <utils/StrongPointer.h>
-#include <hwui/Canvas.h>
-#include <renderthread/RenderThread.h>
+#include <EGL/eglext.h>
+#include <android/native_window_jni.h>
+
+#include <gui/Surface.h>
 #include <renderthread/RenderProxy.h>
-#include <renderthread/DisplayListRenderer.h>
-#include <renderthread/RenderNode.h>
-#include <log/log.h>
+#include <renderthread/RenderThread.h>
+#include <hwui/Canvas.h>
+#include <hwui/RenderNode.h>
+#include <hwui/Paint.h>
+#include <hwui/Typeface.h>
 
 using namespace android;
-using namespace android::uirenderer;
-using namespace android::uirenderer::renderthread;
 
-#define LOG_TAG "HwuiNative"
-#define ALOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
-
-// Global state
-static ANativeWindow* gNativeWindow = nullptr;
-static EGLDisplay gEglDisplay = EGL_NO_DISPLAY;
-static std::unique_ptr<RenderProxy> gRenderProxy;
 static sp<RenderNode> gRenderNode;
-static int gWidth = 0, gHeight = 0;
+static std::unique_ptr<renderthread::RenderProxy> gRenderProxy;
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_example_hwuirenderer_NativeRenderer_nativeInit(JNIEnv* env, jobject /*thiz*/, jobject surface) {
-    gNativeWindow = ANativeWindow_fromSurface(env, surface);
-    if (!gNativeWindow) {
-        ALOGI("Failed to get native window");
-        return;
-    }
+Java_com_example_hwuirenderer_NativeRenderer_nativeInit(JNIEnv* env, jobject thiz, jobject surface) {
+    ANativeWindow* window = ANativeWindow_fromSurface(env, surface);
+    sp<Surface> androidSurface = sp<Surface>::fromWindow(window);
 
-    gWidth = ANativeWindow_getWidth(gNativeWindow);
-    gHeight = ANativeWindow_getHeight(gNativeWindow);
-    ALOGI("Window size: %d x %d", gWidth, gHeight);
+    gRenderNode = RenderNode::create("HwuiRenderNode");
+    gRenderNode->mutateStagingProperties().setLeftTopRightBottom(0, 0, 1080, 1920);
+    gRenderNode->mutateStagingProperties().setClipToBounds(false);
+    gRenderNode->setPropertyFieldsDirty(RenderNode::GENERIC);
 
-    // EGL display (optional)
-    gEglDisplay = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-    if (gEglDisplay == EGL_NO_DISPLAY) {
-        ALOGI("Failed to get EGL display");
-        return;
-    }
-    eglInitialize(gEglDisplay, nullptr, nullptr);
-    ALOGI("EGL initialized");
-
-    // Create RenderNode
-    gRenderNode = RenderNode::create();
-    gRenderNode->mutateStagingProperties().setLeftTopRightBottom(0, 0, gWidth, gHeight);
-    gRenderNode->setPropertyFieldsDirty(RenderNode::ALL_PROPERTIES);
-
-    // Create RenderProxy
-    gRenderProxy = std::make_unique<RenderProxy>(false, gRenderNode.get(), gNativeWindow);
+    gRenderProxy = std::make_unique<renderthread::RenderProxy>(false, gRenderNode.get(), androidSurface);
     gRenderProxy->initialize();
-    ALOGI("RenderProxy initialized");
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_example_hwuirenderer_NativeRenderer_nativeRender(JNIEnv* env, jobject /*thiz*/, jstring text) {
-    if (!gRenderProxy || !gRenderNode) return;
+Java_com_example_hwuirenderer_NativeRenderer_nativeRender(JNIEnv* env, jobject thiz) {
+    DisplayListCanvas* canvas = gRenderNode->start(1080, 1920);
 
-    const char* utfText = env->GetStringUTFChars(text, nullptr);
+    // Set background
+    android::Paint bgPaint;
+    bgPaint.setColor(0xFF000000);  // black
+    canvas->drawRect(0, 0, 1080, 1920, bgPaint);
 
-    DisplayListRenderer renderer;
-    renderer.setViewport(gWidth, gHeight);
-    renderer.setHighContrastText(false);
-    renderer.drawColor(0xFFFFFFFF, SkBlendMode::kSrcOver);  // White background
-
-    SkPaint paint;
-    paint.setColor(SK_ColorBLACK);
+    // Draw text with android::Paint
+    android::Paint paint;
+    paint.setColor(0xFFFFFFFF);  // white
+    paint.setTextSize(64.0f);
     paint.setAntiAlias(true);
-    paint.setTextSize(48);
-    renderer.drawText(utfText, 50, 100, paint);
 
-    gRenderNode->setDisplayList(renderer.finishRecording());
-    gRenderProxy->syncAndDrawFrame();
+    sp<android::Typeface> typeface = android::Typeface::create("sans-serif", Typeface::STYLE_NORMAL);
+    paint.setTypeface(typeface.get());
 
-    env->ReleaseStringUTFChars(text, utfText);
-    ALOGI("Rendered text");
+    canvas->drawText(u"Hello from libhwui!", 0, 200, paint);
+
+    gRenderNode->end(canvas);
+    gRenderProxy->syncAndDraw();
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_example_hwuirenderer_NativeRenderer_nativeDestroy(JNIEnv* /*env*/, jobject /*thiz*/) {
-    if (gRenderProxy) {
-        gRenderProxy.reset();
-    }
-    if (gNativeWindow) {
-        ANativeWindow_release(gNativeWindow);
-        gNativeWindow = nullptr;
-    }
+Java_com_example_hwuirenderer_NativeRenderer_nativeDestroy(JNIEnv* env, jobject thiz) {
+    gRenderProxy.reset();
     gRenderNode.clear();
-    ALOGI("Cleaned up");
 }
 
 ```
