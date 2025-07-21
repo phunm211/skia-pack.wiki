@@ -75,3 +75,85 @@ private:
     FT_Face mFace = nullptr;
 };
 ```
+
+```cpp
+#include "TextRendererMinikin.h"
+
+using namespace minikin;
+
+TextRendererMinikin::TextRendererMinikin(sk_sp<GrDirectContext> grCtx, int width, int height)
+    : grContext(grCtx), fontSize(40.0f) {
+
+    SkImageInfo info = SkImageInfo::Make(width, height, kRGBA_8888_SkColorType, kPremul_SkAlphaType);
+    surface = SkSurface::MakeRenderTarget(grContext.get(), SkBudgeted::kNo, info);
+    surface->getCanvas()->clear(SK_ColorWHITE);
+}
+
+TextRendererMinikin::~TextRendererMinikin() {}
+
+bool TextRendererMinikin::loadFont(const uint8_t* fontData, size_t size, float sizePt) {
+    fontSize = sizePt;
+    minikinFont = std::make_shared<MinikinFontFreeType>(fontData, fontSize);
+    auto family = std::make_shared<FontFamily>(FontStyle(), std::vector<std::shared_ptr<MinikinFont>>{minikinFont});
+    fontCollection = std::make_shared<FontCollection>(std::vector<std::shared_ptr<FontFamily>>{family});
+    return true;
+}
+
+void TextRendererMinikin::drawText(const std::u16string& text, float x, float y) {
+    if (!minikinFont || !fontCollection) return;
+
+    MinikinPaint paint;
+    paint.font = minikinFont;
+    paint.size = fontSize;
+
+    Layout layout;
+    layout.doLayout(fontCollection.get(), text.c_str(), 0, text.size(), Bidi::LTR, paint, nullptr);
+
+    FT_Face face = static_cast<MinikinFontFreeType*>(minikinFont.get())->GetFTFace();
+    SkCanvas* canvas = surface->getCanvas();
+
+    for (size_t i = 0; i < layout.nGlyphs(); ++i) {
+        uint32_t glyphId = layout.getGlyphId(i);
+        float dx = layout.getX(i);
+        float dy = layout.getY(i);
+
+        if (FT_Load_Glyph(face, glyphId, FT_LOAD_RENDER)) continue;
+
+        FT_GlyphSlot g = face->glyph;
+        FT_Bitmap& bmp = g->bitmap;
+
+        SkBitmap skBmp;
+        skBmp.allocPixels(SkImageInfo::Make(bmp.width, bmp.rows, kAlpha_8_SkColorType, kUnpremul_SkAlphaType));
+        for (int row = 0; row < bmp.rows; ++row) {
+            memcpy(skBmp.getAddr(0, row), bmp.buffer + row * bmp.pitch, bmp.width);
+        }
+        skBmp.setImmutable();
+
+        SkPaint skPaint;
+        skPaint.setColor(SK_ColorBLACK);
+
+        SkScalar gx = x + dx + g->bitmap_left;
+        SkScalar gy = y - g->bitmap_top;
+        canvas->drawBitmap(skBmp, gx, gy, &skPaint);
+    }
+}
+
+void TextRendererMinikin::saveToPng(const char* filename) {
+    sk_sp<SkImage> image = surface->makeImageSnapshot();
+    sk_sp<SkData> png = image->encodeToData(SkEncodedImageFormat::kPNG, 100);
+    FILE* f = fopen(filename, "wb");
+    if (f) {
+        fwrite(png->data(), 1, png->size(), f);
+        fclose(f);
+    }
+}
+
+GLuint TextRendererMinikin::getTextureId() const {
+    GrBackendTexture backendTex = surface->getBackendTexture(SkSurface::BackendHandleAccess::kFlushRead_BackendHandleAccess);
+    GrGLTextureInfo info;
+    if (backendTex.getGLTextureInfo(&info)) {
+        return info.fID;
+    }
+    return 0;
+}
+```
