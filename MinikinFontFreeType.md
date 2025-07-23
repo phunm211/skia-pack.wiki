@@ -1,4 +1,33 @@
 ```cpp
+#include <jni.h>
+#include "minikin/Typeface.h"
+#include "SkTypeface.h"
+#include "MinikinFontSkia.h"
+
+sk_sp<SkTypeface> GetSkTypefaceFromJava(JNIEnv* env, jobject jtypeface) {
+    jclass typefaceClass = env->FindClass("android/graphics/Typeface");
+    jfieldID nativeInstanceField = env->GetFieldID(typefaceClass, "native_instance", "J");
+    jlong nativePtr = env->GetLongField(jtypeface, nativeInstanceField);
+
+    // Cast to minikin::Typeface
+    std::shared_ptr<minikin::Typeface> minikinTf =
+        reinterpret_cast<minikin::Typeface*>(nativePtr);
+    if (!minikinTf) return nullptr;
+
+    // Downcast to TypefaceImpl (defined in AOSP)
+    const auto* impl = static_cast<const minikin::TypefaceImpl*>(minikinTf->getImpl());
+    if (!impl) return nullptr;
+
+    // Lấy MinikinFontSkia*
+    const minikin::MinikinFont* minikinFont = impl->getFont(0).font.get();
+    const minikin::MinikinFontSkia* skiaFont =
+        static_cast<const minikin::MinikinFontSkia*>(minikinFont);
+
+    return skiaFont->GetSkTypeface(); // trả về sk_sp<SkTypeface>
+}
+```
+
+```cpp
 #include "MinikinFontFreeType.h"
 #include <cstring>
 #include <stdexcept>
