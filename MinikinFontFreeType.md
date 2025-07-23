@@ -157,3 +157,85 @@ GLuint TextRendererMinikin::getTextureId() const {
     return 0;
 }
 ```
+
+```cpp
+// MinikinFontFreeType.cpp
+#include "MinikinFontFreeType.h"
+#include <log/log.h>
+
+MinikinFontFreeType::MinikinFontFreeType(const std::string& filePath, int ttcIndex)
+    : mFilePath(filePath) {
+    if (FT_Init_FreeType(&mLibrary)) {
+        ALOGE("Failed to init FreeType");
+        return;
+    }
+
+    if (FT_New_Face(mLibrary, mFilePath.c_str(), ttcIndex, &mFace)) {
+        ALOGE("Failed to load font face from %s", mFilePath.c_str());
+        FT_Done_FreeType(mLibrary);
+        mLibrary = nullptr;
+        mFace = nullptr;
+    }
+}
+
+MinikinFontFreeType::~MinikinFontFreeType() {
+    if (mFace) FT_Done_Face(mFace);
+    if (mLibrary) FT_Done_FreeType(mLibrary);
+}
+
+float MinikinFontFreeType::GetHorizontalAdvance(uint32_t glyph_id, float size, bool isRtl) {
+    if (!mFace) return 0.0f;
+
+    FT_Set_Pixel_Sizes(mFace, 0, static_cast<FT_UInt>(size));
+    if (FT_Load_Glyph(mFace, glyph_id, FT_LOAD_DEFAULT)) return 0.0f;
+
+    return static_cast<float>(mFace->glyph->advance.x) / 64.0f;
+}
+
+void MinikinFontFreeType::GetBounds(minikin::MinikinRect* bounds, uint32_t glyph_id, float size, bool isRtl) {
+    if (!mFace) return;
+
+    FT_Set_Pixel_Sizes(mFace, 0, static_cast<FT_UInt>(size));
+    if (FT_Load_Glyph(mFace, glyph_id, FT_LOAD_DEFAULT)) return;
+
+    FT_GlyphSlot g = mFace->glyph;
+    bounds->xMin = g->metrics.horiBearingX / 64.0f;
+    bounds->xMax = (g->metrics.horiBearingX + g->metrics.width) / 64.0f;
+    bounds->yMin = (g->metrics.horiBearingY - g->metrics.height) / 64.0f;
+    bounds->yMax = g->metrics.horiBearingY / 64.0f;
+}
+
+minikin::Glyph MinikinFontFreeType::GetGlyph(uint32_t codepoint, minikin::FontStyle style) {
+    if (!mFace) return 0;
+    return FT_Get_Char_Index(mFace, codepoint);
+}
+```
+
+```cpp
+// MinikinFontFreeType.h
+#pragma once
+
+#include <minikin/MinikinFont.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
+
+class MinikinFontFreeType : public minikin::MinikinFont {
+public:
+    MinikinFontFreeType(const std::string& filePath, int ttcIndex = 0);
+
+    ~MinikinFontFreeType() override;
+
+    float GetHorizontalAdvance(uint32_t glyph_id, float size, bool isRtl = false) override;
+
+    void GetBounds(minikin::MinikinRect* bounds, uint32_t glyph_id, float size, bool isRtl = false) override;
+
+    minikin::Glyph GetGlyph(uint32_t codepoint, minikin::FontStyle style) override;
+
+    FT_Face getFace() const { return mFace; }
+
+private:
+    std::string mFilePath;
+    FT_Library mLibrary = nullptr;
+    FT_Face mFace = nullptr;
+};
+```
